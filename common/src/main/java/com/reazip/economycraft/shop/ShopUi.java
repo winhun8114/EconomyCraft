@@ -662,7 +662,15 @@ public final class ShopUi {
                 return;
             }
 
-            int toSell = Math.min(amount, have);
+            ItemStack limitStack = ShopDisplay.createDisplayStack(entry, viewer);
+            int itemLeft = eco.itemSellRemaining(viewer.getUUID(), limitStack);
+            if (itemLeft <= 0) {
+                EconomySounds.failure(viewer);
+                viewer.sendSystemMessage(Component.literal("Daily limit reached: 8 stacks per item.")
+                        .withStyle(ChatFormatting.RED));
+                return;
+            }
+            int toSell = Math.min(Math.min(amount, have), itemLeft);
             Long total = ShopDisplay.safeMultiply(entry.unitSell(), toSell);
             if (total == null) {
                 EconomySounds.failure(viewer);
@@ -695,6 +703,8 @@ public final class ShopUi {
             if (EconomyConfig.get().selling.dailyLimit > 0) {
                 eco.recordDailySell(viewer.getUUID(), total);
             }
+
+            eco.recordItemSell(viewer.getUUID(), disp, toSell);
 
             SellService.removeMatching(viewer, prices, entry, toSell, excludeEnchanted);
 

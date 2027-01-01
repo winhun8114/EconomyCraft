@@ -272,6 +272,11 @@ public final class AutosellManager {
                     allowed = (int) fit;
                 }
             }
+            int itemLeft = eco.itemSellRemaining(id, stack);
+            if (itemLeft < allowed) {
+                sale.limitBlocked = true;
+                allowed = itemLeft;
+            }
             long room = Math.max(0, EconomyManager.maxBalance() - eco.getBalance(id, true));
             if (room / unitSell < allowed) {
                 sale.balanceBlocked = true;
@@ -282,6 +287,7 @@ public final class AutosellManager {
                 var result = eco.addMoney(id, value, EconomySources.SHOP_SALE, EconomyCraft.describeItem(allowed, name), itemKey);
                 if (result.successful()) {
                     if (limited) eco.recordDailySell(id, value);
+                    eco.recordItemSell(id, stack, allowed);
                     stack.shrink(allowed);
                     sale.summary.add(shown, allowed, value);
                 } else {

@@ -153,6 +153,12 @@ public final class SellUi {
                     && contentsValue > manager.getDailySellRemaining(viewer.getUUID())) {
                 allSellable = false;
             }
+            java.util.Map<net.minecraft.world.item.Item, Integer> counts = new java.util.HashMap<>();
+            for (ItemStack innerStack : inner) {
+                if (innerStack.isEmpty()) continue;
+                int total = counts.merge(innerStack.getItem(), innerStack.getCount(), Integer::sum);
+                if (total > manager.itemSellRemaining(viewer.getUUID(), innerStack)) allSellable = false;
+            }
             if (allSellable && contentsValue > EconomyManager.maxBalance() - manager.getBalance(viewer.getUUID(), true)) {
                 allSellable = false;
             }
@@ -289,27 +295,37 @@ public final class SellUi {
             totals.summary.add(sold, split.orderGiven(), split.orderPayout());
             if (split.serverRemaining() <= 0) return;
 
-            Long potential = ShopDisplay.safeMultiply(unitSell, split.serverRemaining());
+            int count = Math.min(split.serverRemaining(), manager.itemSellRemaining(player.getUUID(), stack));
+            int overItemLimit = split.serverRemaining() - count;
+            if (overItemLimit > 0) {
+                player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
+                        "Daily limit: 8 stacks per item. " + overItemLimit + " not sold.")
+                        .withStyle(net.minecraft.ChatFormatting.RED));
+            }
+            if (count <= 0) return;
+
+            Long potential = ShopDisplay.safeMultiply(unitSell, count);
             if (potential == null) return;
 
             if (EconomyConfig.get().selling.dailyLimit > 0
                     && potential > manager.getDailySellRemaining(player.getUUID())) {
-                totals.limitBlocked += split.serverRemaining();
+                totals.limitBlocked += count;
                 return;
             }
 
-            String detail = EconomyCraft.describeItem(split.serverRemaining(), stack.getHoverName().getString());
+            String detail = EconomyCraft.describeItem(count, stack.getHoverName().getString());
             var result = manager.addMoney(player.getUUID(), potential, EconomySources.SHOP_SALE, detail, TransactionItems.keyOf(stack));
             if (!result.successful()) {
-                totals.balanceBlocked += split.serverRemaining();
+                totals.balanceBlocked += count;
                 return;
             }
 
             if (EconomyConfig.get().selling.dailyLimit > 0) {
                 manager.recordDailySell(player.getUUID(), potential);
             }
-            totals.summary.add(sold, split.serverRemaining(), potential);
-            stack.shrink(split.serverRemaining());
+            totals.summary.add(sold, count, potential);
+            manager.recordItemSell(player.getUUID(), stack, count);
+            stack.shrink(count);
         }
 
         private void sellShulkerContents(ServerPlayer player, ItemStack box, SaleTotals totals) {

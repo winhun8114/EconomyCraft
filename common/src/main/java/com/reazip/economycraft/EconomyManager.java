@@ -120,6 +120,7 @@ public class EconomyManager {
         load();
         loadDaily();
         loadDailySells();
+        loadItemSells();
         loadStats();
 
         this.logsDir = EconomyPaths.logsDir(server);
@@ -427,6 +428,7 @@ public class EconomyManager {
     }
 
     public void save() {
+        AsyncFileWriter.writeAsync(itemSellFile(), GSON.toJson(itemSells, ITEM_SELL_TYPE));
         AsyncFileWriter.writeAsync(file, GSON.toJson(new HashMap<>(balances), TYPE));
         UuidLongMapStore.persist(dailyFile, lastDaily);
         AsyncFileWriter.writeAsync(dailySellFile, GSON.toJson(new HashMap<>(dailySells), DAILY_SELL_TYPE));
@@ -474,6 +476,51 @@ public class EconomyManager {
             return new PlayerStats(base.earned(), MoneyMath.saturatedAdd(base.spent(), amount), base.sold(),
                     MoneyMath.saturatedAdd(base.bought(), trade ? amount : 0));
         });
+    }
+
+    private static final int ITEM_LIMIT_STACKS = 8;
+    private static final Type ITEM_SELL_TYPE = new TypeToken<Map<UUID, Map<String, ItemSellData>>>(){}.getType();
+    private final Map<UUID, Map<String, ItemSellData>> itemSells = new java.util.HashMap<>();
+
+    private record ItemSellData(long start, long count) {}
+
+    private Path itemSellFile() {
+        return dailySellFile.resolveSibling("item_sells.json");
+    }
+
+    private static String itemSellKey(net.minecraft.world.item.ItemStack stack) {
+        return String.valueOf(com.reazip.economycraft.util.TransactionItems.keyOf(stack));
+    }
+
+    private long itemSold(UUID player, String key) {
+        ItemSellData data = itemSells.getOrDefault(player, Map.of()).get(key);
+        return data != null && DailyReset.current().windowActive(data.start(), System.currentTimeMillis()) ? data.count() : 0;
+    }
+
+    /** How many more of this item the player may sell to the server in the current daily window. */
+    public int itemSellRemaining(UUID player, net.minecraft.world.item.ItemStack stack) {
+        long limit = (long) ITEM_LIMIT_STACKS * stack.getMaxStackSize();
+        return (int) Math.max(0, limit - itemSold(player, itemSellKey(stack)));
+    }
+
+    /** Call before the stack is shrunk, so its item is still known. */
+    public void recordItemSell(UUID player, net.minecraft.world.item.ItemStack stack, int count) {
+        String key = itemSellKey(stack);
+        long sold = itemSold(player, key);
+        long now = System.currentTimeMillis();
+        long start = sold > 0 ? itemSells.get(player).get(key).start() : now;
+        itemSells.computeIfAbsent(player, id -> new java.util.HashMap<>()).put(key, new ItemSellData(start, sold + count));
+        save();
+    }
+
+    private void loadItemSells() {
+        if (!Files.exists(itemSellFile())) return;
+        try {
+            Map<UUID, Map<String, ItemSellData>> map = GSON.fromJson(Files.readString(itemSellFile()), ITEM_SELL_TYPE);
+            if (map != null) map.forEach((id, items) -> itemSells.put(id, new java.util.HashMap<>(items)));
+        } catch (IOException | JsonParseException ex) {
+            throw new IllegalStateException("Could not read " + itemSellFile() + ": " + ex.getMessage(), ex);
+        }
     }
 
     private void loadDailySells() {
@@ -768,6 +815,7 @@ public class EconomyManager {
         sellSettings.removePlayer(id);
         lastDaily.remove(id);
         dailySells.remove(id);
+        itemSells.remove(id);
         stats.remove(id);
         balanceMutations.delete(id);
         updateLeaderboard();
@@ -800,6 +848,7 @@ public class EconomyManager {
     public void resetDailySellLimits() {
         requireServerThread();
         dailySells.clear();
+        itemSells.clear();
         save();
     }
 
